@@ -1957,7 +1957,7 @@ const state = {
     drawColor: '#D4A853',
     noteTool: 'pencil',
     noteCanvas: null, noteCtx: null, noteDrawing: false, noteLastX: 0, noteLastY: 0,
-    noteSaveTimer: null,
+    noteSaveTimer: null, pendingNoteSave: null, noteEditorBoundId: null,
     noteUndoStack: [],
     cueBank: { numbers: [null,null,null,null,null,null,null], reminders: [] },
     cueVolume: 100,
@@ -4785,15 +4785,47 @@ function exportSetlist(sl) {
     showToast(`Exported "${sl.name}" (${sl.songs.length} songs)`);
 }
 
+// ===== SEARCH MATCHING =====
+// Search ignores case, accents, and punctuation, so "Dont break my heart" finds "Don't Break
+// My Heart", "Im" finds "I'm", "Mr Brightside" finds "Mr. Brightside", and a missing hyphen or
+// comma never hides a song. Apostrophes are removed (so don't -> dont); every other
+// punctuation mark becomes a space; "&" counts as "and".
+function normalizeForSearch(str) {
+    return String(str == null ? '' : str)
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/['\u2019\u2018\u02BC`\u00B4]/g, '')
+        .replace(/&/g, ' and ')
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+}
+// Returns a function text => boolean, or null if the query has nothing searchable in it
+// (empty, or only punctuation).
+function makeSearchMatcher(query) {
+    const nq = normalizeForSearch(query);
+    if (!nq) return null;
+    return text => normalizeForSearch(text).includes(nq);
+}
+// A regex that finds the query inside the ORIGINAL text for highlighting, tolerating the same
+// differences (apostrophes inside words, any punctuation between words).
+function buildSearchHighlightRegex(query) {
+    const words = normalizeForSearch(query).split(' ').filter(Boolean);
+    if (!words.length) return null;
+    const esc = ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const apos = "['\u2019\u2018\u02BC`\u00B4]*";
+    const pats = words.map(w => Array.from(w).map(esc).join(apos));
+    try { return new RegExp(pats.join('[^\\p{L}\\p{N}]+'), 'giu'); } catch (e) { return null; }
+}
+
 // ===== SEARCH =====
 function performSearch(query) {
-    const q = query.trim().toLowerCase();
-    if (!q) return { setlists: [], songs: [] };
-    const matchedSetlists = state.setlists.filter(sl => sl.name.toLowerCase().includes(q));
+    const match = makeSearchMatcher(query);
+    if (!match) return { setlists: [], songs: [] };
+    const matchedSetlists = state.setlists.filter(sl => match(sl.name));
     const matchedSongs = [];
     state.setlists.forEach(sl => {
         sl.songs.forEach(song => {
-            if (song.name.toLowerCase().includes(q) || (song.notes && song.notes.toLowerCase().includes(q))) {
+            if (match(song.name) || (song.notes && match(song.notes))) {
                 matchedSongs.push({ song, setlistId: sl.id, setlistName: sl.name });
             }
         });
@@ -5289,15 +5321,20 @@ async function convertNoteToSetlist(note) {
 
 function highlightText(escapedText, query) {
     if (!query || !query.trim()) return escapedText;
-    const escQ = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp('(' + escQ + ')', 'gi');
-    return escapedText.replace(re, '<mark style="background:#facc15;color:#1a1a1a;border-radius:2px;padding:0 1px;">$1</mark>');
+    const re = buildSearchHighlightRegex(query);
+    if (!re) return escapedText;
+    // Only highlight outside HTML entities (&amp; etc.) so a query like "amp" can't break them.
+    return escapedText.split(/(&[a-zA-Z]+;|&#\d+;)/).map((part, i) =>
+        i % 2 === 1 ? part : part.replace(re, m => `<mark style="background:#facc15;color:#1a1a1a;border-radius:2px;padding:0 1px;">${m}</mark>`)
+    ).join('');
 }
 
 function getSnippetAroundMatch(text, query, maxLen) {
     const clean = text.replace(/\s+/g, ' ').trim();
     if (!query || !query.trim()) return clean.slice(0, maxLen);
-    const idx = clean.toLowerCase().indexOf(query.trim().toLowerCase());
+    const snipRe = buildSearchHighlightRegex(query);
+    const snipM = snipRe ? snipRe.exec(clean) : null;
+    const idx = snipM ? snipM.index : -1;
     if (idx === -1) return clean.slice(0, maxLen);
     const start = Math.max(0, idx - Math.floor(maxLen / 3));
     let snippet = clean.slice(start, start + maxLen);
@@ -5327,8 +5364,16 @@ function renderNotesList(query) {
     const q = (query || '').trim().toLowerCase();
     const list = document.getElementById('notesList');
     const empty = document.getElementById('notesEmptyState');
-    let items = collapseAttachmentGroups(state.notes.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)));
-    if (q) items = items.filter(n => (n.title || '').toLowerCase().includes(q) || (n.type !== 'attachment' && stripHtml(n.content).toLowerCase().includes(q)));
+    let items = state.notes.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const match = makeSearchMatcher(query);
+    if (match) {
+        // Match against every page in a linked set, not just the one shown for it in the list —
+        // otherwise a picture inside a group could never be found by its own name.
+        const noteMatches = n => match(n.title || '') || (n.type !== 'attachment' && match(stripHtml(n.content)));
+        const matchedGroups = new Set(items.filter(n => n.groupId && noteMatches(n)).map(n => n.groupId));
+        items = items.filter(n => noteMatches(n) || (n.groupId && matchedGroups.has(n.groupId)));
+    }
+    items = collapseAttachmentGroups(items);
 
     if (!items.length) {
         list.innerHTML = '';
@@ -6655,7 +6700,8 @@ function openSongLinkedNoteModal() {
 function renderSongLinkedNoteList(query) {
     const q = (query || '').trim().toLowerCase();
     const allItems = collapseAttachmentGroups(state.notes.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)));
-    const items = q ? allItems.filter(n => (n.title || 'Untitled note').toLowerCase().includes(q)) : allItems;
+    const linkMatch = makeSearchMatcher(query);
+    const items = linkMatch ? allItems.filter(n => linkMatch(n.title || 'Untitled note')) : allItems;
     const list = document.getElementById('songLinkedNoteList');
     let html = '';
     if (editingSongLinkedNoteId && !q) {
@@ -6780,32 +6826,31 @@ function deleteAttachment() {
 // never leak into saved note content.
 function highlightMatchesInElement(root, query) {
     if (!query || !query.trim()) return;
-    const q = query.trim().toLowerCase();
-    if (!q) return;
+    const re = buildSearchHighlightRegex(query);
+    if (!re) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
     const textNodes = [];
     let node;
     while ((node = walker.nextNode())) textNodes.push(node);
     textNodes.forEach(tn => {
         const text = tn.nodeValue;
-        const lower = text.toLowerCase();
-        let idx = lower.indexOf(q);
-        if (idx === -1) return;
-        const frag = document.createDocumentFragment();
-        let lastIdx = 0;
-        while (idx !== -1) {
-            if (idx > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, idx)));
+        re.lastIndex = 0;
+        let m, lastIdx = 0, frag = null;
+        while ((m = re.exec(text)) !== null) {
+            if (!m[0].length) { re.lastIndex++; continue; }
+            if (!frag) frag = document.createDocumentFragment();
+            if (m.index > lastIdx) frag.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
             const mark = document.createElement('mark');
             mark.className = 'search-hit-mark';
             mark.style.background = '#facc15';
             mark.style.color = '#1a1a1a';
             mark.style.borderRadius = '2px';
             mark.style.padding = '0 1px';
-            mark.textContent = text.slice(idx, idx + q.length);
+            mark.textContent = m[0];
             frag.appendChild(mark);
-            lastIdx = idx + q.length;
-            idx = lower.indexOf(q, lastIdx);
+            lastIdx = m.index + m[0].length;
         }
+        if (!frag) return;
         if (lastIdx < text.length) frag.appendChild(document.createTextNode(text.slice(lastIdx)));
         tn.parentNode.replaceChild(frag, tn);
     });
@@ -6823,7 +6868,9 @@ function stripSearchHighlights(html) {
 function openNoteEditor(id, searchQuery) {
     const note = state.notes.find(n => n.id === id);
     if (!note) return;
+    flushPendingNoteSave(); // finish any pending edit to the previously open note first
     state.activeNoteId = id;
+    state.noteEditorBoundId = id;
     document.getElementById('noteTitleInput').value = note.title || '';
     document.getElementById('noteTextArea').innerHTML = note.content || '';
     document.getElementById('boldBtn').classList.remove('active');
@@ -6853,37 +6900,51 @@ function getActiveNote() { return state.notes.find(n => n.id === state.activeNot
 // hammering localStorage on every keystroke — but a reload within that window destroys the
 // pending timer before it ever fires, meaning the edit was never actually written anywhere
 // despite being visible on screen right up until the reload. Flushing here closes that gap.
-window.addEventListener('beforeunload', () => {
-    if (state.noteSaveTimer) {
-        clearTimeout(state.noteSaveTimer);
-        saveActiveNote(true);
-    }
-});
+window.addEventListener('beforeunload', () => flushPendingNoteSave());
 // Covers the same gap for backgrounding/switching apps on mobile, where beforeunload often
 // doesn't fire at all — pagehide and visibilitychange are what mobile browsers actually rely
-// on for "the user is leaving," and a save here costs nothing if nothing was pending.
-window.addEventListener('pagehide', () => {
-    if (state.noteSaveTimer) { clearTimeout(state.noteSaveTimer); saveActiveNote(true); }
-});
+// on for "the user is leaving," and a flush here costs nothing if nothing was pending.
+window.addEventListener('pagehide', () => flushPendingNoteSave());
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && state.noteSaveTimer) {
-        clearTimeout(state.noteSaveTimer);
-        saveActiveNote(true);
-    }
+    if (document.visibilityState === 'hidden') flushPendingNoteSave();
 });
+
+// Runs the save that's actually waiting (if any) — and only that one. These handlers used to
+// call saveActiveNote(true) whenever noteSaveTimer was truthy, but that value was never reset
+// after the timer fired, so after the first text edit of a session it stayed truthy forever.
+// Every screen lock or app switch then wrote the text editor's leftover title and body onto
+// whatever note was "active" — including a picture being viewed. That is what renamed pictures
+// to the title of a text note (e.g. "Kasika Music Lounge").
+function flushPendingNoteSave() {
+    if (state.noteSaveTimer) clearTimeout(state.noteSaveTimer);
+    state.noteSaveTimer = null;
+    const pending = state.pendingNoteSave;
+    state.pendingNoteSave = null;
+    if (pending) pending();
+}
 
 function saveActiveNote(immediate) {
     const note = getActiveNote();
-    if (!note) return;
+    // The title/body inputs belong to the text-note editor only. Never write them onto a
+    // picture/PDF, and only onto the exact note the editor actually loaded.
+    if (!note || note.type === 'attachment' || note.id !== state.noteEditorBoundId) return;
+    // Snapshot what's on screen NOW, for THIS note, so a later switch can't mix notes up.
+    const snapTitle = document.getElementById('noteTitleInput').value.trim();
+    const snapContent = stripSearchHighlights(document.getElementById('noteTextArea').innerHTML);
     const doSave = () => {
-        note.title = document.getElementById('noteTitleInput').value.trim();
-        note.content = stripSearchHighlights(document.getElementById('noteTextArea').innerHTML);
+        note.title = snapTitle;
+        note.content = snapContent;
         note.updatedAt = Date.now();
         saveData();
     };
-    if (immediate) { clearTimeout(state.noteSaveTimer); doSave(); return; }
-    clearTimeout(state.noteSaveTimer);
-    state.noteSaveTimer = setTimeout(doSave, 500);
+    if (state.noteSaveTimer) clearTimeout(state.noteSaveTimer);
+    state.noteSaveTimer = null;
+    if (immediate) { state.pendingNoteSave = null; doSave(); return; }
+    state.pendingNoteSave = doSave;
+    state.noteSaveTimer = setTimeout(() => {
+        state.noteSaveTimer = null; state.pendingNoteSave = null;
+        doSave();
+    }, 500);
 }
 
 function deleteActiveNote() {
@@ -6893,6 +6954,8 @@ function deleteActiveNote() {
     document.getElementById('deleteMessage').textContent = 'This note (and any drawing on it) will be permanently removed.';
     document.getElementById('deleteConfirmBtn').onclick = () => {
         state.pendingDeletions.notes.push(note.id);
+        if (state.noteSaveTimer) clearTimeout(state.noteSaveTimer);
+        state.noteSaveTimer = null; state.pendingNoteSave = null; state.noteEditorBoundId = null;
         state.notes = state.notes.filter(n => n.id !== note.id);
         state.activeNoteId = null;
         saveData();
@@ -7050,14 +7113,14 @@ function undoNoteDrawing() {
 
 function renderSongSuggestions(query) {
     const box = document.getElementById('songNameSuggestions');
-    const q = query.trim().toLowerCase();
+    const match = makeSearchMatcher(query);
     const editId = document.getElementById('songEditId').value;
-    if (!q) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    if (!match) { box.classList.add('hidden'); box.innerHTML = ''; return; }
     const matches = [];
     state.setlists.forEach(sl => {
         sl.songs.forEach(song => {
             if (song.id === editId) return;
-            if (song.name.toLowerCase().includes(q)) matches.push({ song, setlistId: sl.id, setlistName: sl.name });
+            if (match(song.name)) matches.push({ song, setlistId: sl.id, setlistName: sl.name });
         });
     });
     if (!matches.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
@@ -7225,8 +7288,8 @@ function openReminderSearchModal(target) {
 
 function renderReminderSearchResults(query) {
     const list = document.getElementById('reminderSearchResults');
-    const q = query.trim().toLowerCase();
-    const matches = state.cueBank.reminders.filter(r => !q || r.name.toLowerCase().includes(q));
+    const reminderMatch = makeSearchMatcher(query);
+    const matches = state.cueBank.reminders.filter(r => !reminderMatch || reminderMatch(r.name));
     const noneOption = `<button type="button" class="reminder-search-result text-left px-3 py-2.5 rounded-lg hover:bg-s3 text-sm text-zinc-500 flex items-center gap-2 flex-shrink-0" data-reminder-id=""><i class="fas fa-ban text-xs w-4 flex-shrink-0"></i>No reminder</button>`;
     if (!state.cueBank.reminders.length) {
         list.innerHTML = noneOption + `<p class="text-xs text-zinc-600 text-center py-4">No reminders in your cue bank yet.</p>`;
@@ -9426,6 +9489,7 @@ function applyViewState(view) {
     if (currentAppView === 'note-editor' && target !== 'note-editor') {
         saveActiveNote(true);
         state.activeNoteId = null;
+        state.noteEditorBoundId = null;
     }
     if (state.miniPlayerSongId && target !== 'attachment-viewer' && target !== 'note-editor' && target !== 'image-editor' && target !== 'song-notes-viewer') {
         hideMiniPlayer();
