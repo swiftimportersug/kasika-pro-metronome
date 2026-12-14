@@ -10563,7 +10563,15 @@ function setupEvents() {
     });
 
     document.addEventListener('keydown', e => {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+        // Never treat keys as metronome shortcuts while someone is typing. The note body is a
+        // contenteditable block, not an <input>/<textarea>, so the old tag-name check missed it:
+        // with a physical keyboard, Space started the metronome (and was swallowed instead of
+        // typing a space), "T" fired tap-tempo, and the arrow keys changed the BPM instead of
+        // moving the cursor. On-screen keyboards don't send these key events, which is why they
+        // looked fine.
+        if (isTypingTarget(e.target) || e.isComposing) return;
+        // Leave Ctrl/Alt/Cmd combinations alone (copy, paste, browser and OS shortcuts).
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.code === 'Space') { e.preventDefault(); togglePlayback(); }
         else if (e.code === 'KeyT') handleTap();
         else if (e.code === 'ArrowUp') { e.preventDefault(); setLiveBpm(state.bpm + (e.shiftKey ? 5 : 1)); }
@@ -10597,6 +10605,14 @@ function setupEvents() {
             if (state.activeNoteId) setupNoteCanvas();
         }, 100);
     });
+}
+
+// True when keyboard input is going into a place where the person is typing text.
+function isTypingTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return !!(el.isContentEditable || (el.closest && el.closest('[contenteditable=""], [contenteditable="true"]')));
 }
 
 // ===== INIT =====
