@@ -302,13 +302,9 @@ tailwind.config = {
         </div>
     </div>
     <div class="flex items-center gap-3 overflow-x-auto flex-nowrap" style="scrollbar-width:none; -ms-overflow-style:none;" id="headerIconRow">
-        <div class="flex items-center gap-2 text-[11px] text-zinc-600 flex-shrink-0">
-            <span class="hidden sm:inline">Space: Play</span>
-            <span class="hidden sm:inline text-zinc-700">|</span>
-            <span class="hidden sm:inline">T: Tap</span>
-            <span class="hidden sm:inline text-zinc-700">|</span>
-            <span class="hidden sm:inline">Arrows: BPM</span>
-        </div>
+        <button id="openShortcutsBtn" class="w-8 h-8 flex items-center justify-center rounded-lg bg-s2 border border-brd/50 text-zinc-400 hover:text-gold hover:border-gold/30 transition-all text-xs flex-shrink-0" title="Keyboard shortcuts (press ?)" aria-label="Keyboard shortcuts">
+            <i class="fas fa-keyboard"></i>
+        </button>
         <div class="w-px h-4 bg-brd hidden sm:block flex-shrink-0"></div>
         <button id="mainSearchBtn" class="w-8 h-8 flex items-center justify-center rounded-lg bg-s2 border border-brd/50 text-zinc-400 hover:text-gold hover:border-gold/30 transition-all text-xs flex-shrink-0" title="Search set-lists and songs" aria-label="Search">
             <i class="fas fa-magnifying-glass"></i>
@@ -906,6 +902,37 @@ tailwind.config = {
             <button type="button" id="auddSettingsCancelBtn" class="flex-1 py-2.5 rounded-xl bg-s3 border border-brd text-zinc-400 text-sm hover:text-zinc-200 transition-colors">Cancel</button>
             <button type="button" id="auddSettingsSaveBtn" class="flex-1 py-2.5 rounded-xl bg-gold text-surface font-semibold text-sm hover:bg-gold-bright transition-colors">Save</button>
         </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="shortcutsModal">
+    <div class="modal-box" style="max-width:400px;">
+        <h3 class="font-display font-semibold text-lg text-zinc-100 mb-1"><i class="fas fa-keyboard text-gold mr-1.5"></i>Keyboard Shortcuts</h3>
+        <p class="text-xs text-zinc-500 mb-4">For a physical keyboard, such as a Bluetooth one.</p>
+        <div class="flex flex-col gap-3 mb-4">
+            <div class="flex items-center justify-between gap-3">
+                <div><div class="text-sm text-zinc-300">Play / pause</div></div>
+                <div class="flex gap-1 flex-shrink-0"><kbd class="inline-flex items-center justify-center min-w-[28px] px-2 py-1 rounded-md bg-s3 border border-brd text-zinc-200 font-mono text-xs">Space</kbd></div>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+                <div><div class="text-sm text-zinc-300">Tempo up / down</div><div class="text-[10px] text-zinc-600 mt-0.5">Hold Shift for 5 BPM at a time</div></div>
+                <div class="flex gap-1 flex-shrink-0"><kbd class="inline-flex items-center justify-center min-w-[28px] px-2 py-1 rounded-md bg-s3 border border-brd text-zinc-200 font-mono text-xs">&uarr;</kbd><kbd class="inline-flex items-center justify-center min-w-[28px] px-2 py-1 rounded-md bg-s3 border border-brd text-zinc-200 font-mono text-xs">&darr;</kbd></div>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+                <div><div class="text-sm text-zinc-300">Next / previous song</div><div class="text-[10px] text-zinc-600 mt-0.5">Works in the mini player and on the main screen</div></div>
+                <div class="flex gap-1 flex-shrink-0"><kbd class="inline-flex items-center justify-center min-w-[28px] px-2 py-1 rounded-md bg-s3 border border-brd text-zinc-200 font-mono text-xs">&rarr;</kbd><kbd class="inline-flex items-center justify-center min-w-[28px] px-2 py-1 rounded-md bg-s3 border border-brd text-zinc-200 font-mono text-xs">&larr;</kbd></div>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+                <div><div class="text-sm text-zinc-300">Tap tempo</div></div>
+                <div class="flex gap-1 flex-shrink-0"><kbd class="inline-flex items-center justify-center min-w-[28px] px-2 py-1 rounded-md bg-s3 border border-brd text-zinc-200 font-mono text-xs">T</kbd></div>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+                <div><div class="text-sm text-zinc-300">Show this list</div></div>
+                <div class="flex gap-1 flex-shrink-0"><kbd class="inline-flex items-center justify-center min-w-[28px] px-2 py-1 rounded-md bg-s3 border border-brd text-zinc-200 font-mono text-xs">?</kbd></div>
+            </div>
+        </div>
+        <p class="text-[11px] text-zinc-600 mb-4">Shortcuts pause while you're typing in a note or text box, and while a dialog or full-screen editor is open. Song changes stop at the first and last song, they never wrap around.</p>
+        <button type="button" id="shortcutsCloseBtn" class="w-full py-2.5 rounded-xl bg-gold text-surface font-semibold text-sm hover:bg-gold-bright transition-colors">Got it</button>
     </div>
 </div>
 
@@ -9768,6 +9795,8 @@ function setupEvents() {
     document.getElementById('closeNotesBtn').addEventListener('click', closeNotesView);
     document.getElementById('newNoteBtn').addEventListener('click', createNewNote);
     document.getElementById('uploadNoteFileBtn').addEventListener('click', () => document.getElementById('uploadNoteFileInput').click());
+    document.getElementById('openShortcutsBtn').addEventListener('click', () => showModal('shortcutsModal'));
+    document.getElementById('shortcutsCloseBtn').addEventListener('click', () => hideModal('shortcutsModal'));
     document.getElementById('compressionSettingsBtn').addEventListener('click', () => {
         const currentKB = Math.round(getImageCompressionTargetBytes() / 1024);
         document.getElementById('compressionTargetInput').value = currentKB;
@@ -9817,12 +9846,7 @@ function setupEvents() {
             hideModal('songLinkedNoteModal');
         }
     });
-    document.getElementById('miniPlayerPlayBtn').addEventListener('click', () => {
-        const sl = getActiveSetlist();
-        const song = sl?.songs.find(s => s.id === state.miniPlayerSongId);
-        if (song && state.activeSongId !== song.id && !state.isPlaying) armSong(song);
-        togglePlayback();
-    });
+    document.getElementById('miniPlayerPlayBtn').addEventListener('click', miniPlayerTogglePlay);
     document.getElementById('miniPlayerSongList').addEventListener('click', e => {
         const row = e.target.closest('.mini-player-song-row');
         if (!row) return;
@@ -10562,22 +10586,43 @@ function setupEvents() {
         }
     });
 
+    // ===== KEYBOARD SHORTCUTS (physical keyboard, e.g. Bluetooth, for live use) =====
+    //   Space        play / pause (same as the on-screen Play button, mini player included)
+    //   Up / Down    tempo +1 / -1   (hold Shift for 5)
+    //   Right / Left next / previous song in the setlist
+    //   T            tap tempo
     document.addEventListener('keydown', e => {
-        // Never treat keys as metronome shortcuts while someone is typing. The note body is a
-        // contenteditable block, not an <input>/<textarea>, so the old tag-name check missed it:
-        // with a physical keyboard, Space started the metronome (and was swallowed instead of
-        // typing a space), "T" fired tap-tempo, and the arrow keys changed the BPM instead of
-        // moving the cursor. On-screen keyboards don't send these key events, which is why they
-        // looked fine.
+        // Never treat keys as shortcuts while someone is typing. The note body is a
+        // contenteditable block, not an <input>/<textarea>, so a plain tag-name check misses it.
         if (isTypingTarget(e.target) || e.isComposing) return;
         // Leave Ctrl/Alt/Cmd combinations alone (copy, paste, browser and OS shortcuts).
         if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.code === 'Space') { e.preventDefault(); togglePlayback(); }
-        else if (e.code === 'KeyT') handleTap();
-        else if (e.code === 'ArrowUp') { e.preventDefault(); setLiveBpm(state.bpm + (e.shiftKey ? 5 : 1)); }
-        else if (e.code === 'ArrowDown') { e.preventDefault(); setLiveBpm(state.bpm - (e.shiftKey ? 5 : 1)); }
-        else if (e.code === 'ArrowRight') { e.preventDefault(); setLiveBpm(state.bpm + (e.shiftKey ? 10 : 5)); }
-        else if (e.code === 'ArrowLeft') { e.preventDefault(); setLiveBpm(state.bpm - (e.shiftKey ? 10 : 5)); }
+        if (shortcutsSuspended()) return;
+        const key = shortcutKeyName(e);
+        if (!key) return;
+        e.preventDefault();
+        // Holding Space or Left/Right must not keep re-triggering (it would flicker playback
+        // or skip straight through the setlist). Tempo is the one key that SHOULD repeat.
+        if (e.repeat && key !== 'up' && key !== 'down') return;
+        if (key === 'space') { miniPlayerIsOpen() ? miniPlayerTogglePlay() : togglePlayback(); }
+        else if (key === 'tap') handleTap();
+        else if (key === 'help') showModal('shortcutsModal');
+        else if (key === 'up' || key === 'down') {
+            const step = e.shiftKey ? 5 : 1;
+            adjustTempo(key === 'up' ? step : -step);
+            showShortcutHint(`Tempo ${state.bpm} BPM`);
+        }
+        else if (key === 'right') stepSongViaShortcut(1);
+        else if (key === 'left') stepSongViaShortcut(-1);
+    });
+    // A button that still has focus from an earlier tap (e.g. the on-screen Play button) is also
+    // "clicked" by Space on key release. Without this, tapping Play and then pressing Space
+    // would start and immediately stop the metronome (two toggles).
+    document.addEventListener('keyup', e => {
+        if (e.code !== 'Space' && e.key !== ' ') return;
+        if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (shortcutsSuspended()) return;
+        e.preventDefault();
     });
 
     document.querySelectorAll('.modal-overlay').forEach(o => {
@@ -10605,6 +10650,98 @@ function setupEvents() {
             if (state.activeNoteId) setupNoteCanvas();
         }, 100);
     });
+}
+
+// ===== KEYBOARD SHORTCUT HELPERS =====
+function shortcutKeyName(e) {
+    const c = e.code, k = e.key;
+    if (c === 'Space' || k === ' ' || k === 'Spacebar') return 'space';
+    if (c === 'ArrowUp' || k === 'ArrowUp') return 'up';
+    if (c === 'ArrowDown' || k === 'ArrowDown') return 'down';
+    if (c === 'ArrowLeft' || k === 'ArrowLeft') return 'left';
+    if (c === 'ArrowRight' || k === 'ArrowRight') return 'right';
+    if (c === 'KeyT') return 'tap';
+    if (k === '?') return 'help';
+    return null;
+}
+
+// Shortcuts stand down whenever a dialog or a full-screen editor is open, so a keypress meant
+// for that screen can never start the metronome or change song behind it.
+function shortcutsSuspended() {
+    if (document.querySelector('.modal-overlay.active')) return true;
+    for (const id of ['imageEditorView', 'loopTrimEditorView']) {
+        const el = document.getElementById(id);
+        if (el && !el.classList.contains('hidden')) return true;
+    }
+    return false;
+}
+
+function miniPlayerIsOpen() {
+    const bar = document.getElementById('miniPlayerBar');
+    return !!state.miniPlayerSongId && !!bar && !bar.classList.contains('hidden');
+}
+
+// What the mini player's Play button does, shared so the Space shortcut behaves identically:
+// if the mini player is showing a different song than the one armed, arm it first.
+function miniPlayerTogglePlay() {
+    const sl = getActiveSetlist();
+    const song = sl?.songs.find(s => s.id === state.miniPlayerSongId);
+    if (song && state.activeSongId !== song.id && !state.isPlaying) armSong(song);
+    togglePlayback();
+}
+
+// Next (+1) / previous (-1) song in the active setlist. With the mini player open it moves the
+// mini player (and the sheet music it shows); otherwise it moves the main setlist selection —
+// exactly what tapping that song would do (switches live if playing, arms it if stopped).
+function stepSongViaShortcut(dir) {
+    const sl = getActiveSetlist();
+    if (!sl || !sl.songs.length) return;
+    const mini = miniPlayerIsOpen();
+    const currentId = mini ? state.miniPlayerSongId : state.activeSongId;
+    const idx = sl.songs.findIndex(s => s.id === currentId);
+    let nextIdx;
+    if (idx === -1) {
+        if (dir < 0) return;
+        nextIdx = 0;
+    } else {
+        nextIdx = idx + dir;
+    }
+    // Deliberately no wrap-around: jumping from the last song back to the first mid-show
+    // would be a nasty surprise.
+    if (nextIdx < 0 || nextIdx >= sl.songs.length) {
+        showShortcutHint(dir > 0 ? 'Last song in this setlist' : 'First song in this setlist');
+        return;
+    }
+    const song = sl.songs[nextIdx];
+    if (mini) {
+        switchMiniPlayerSong(song);
+    } else {
+        selectOrPlaySong(song);
+        const row = document.querySelector(`.song-play-row[data-song-id="${song.id}"]`);
+        if (row) row.scrollIntoView({ block: 'nearest' });
+    }
+}
+
+// One small on-screen message that updates in place — so holding a key (tempo) doesn't stack a
+// pile of separate toasts the way repeated showToast calls would.
+let shortcutHintEl = null, shortcutHintTimer = null, shortcutHintRemoveTimer = null;
+function showShortcutHint(msg) {
+    const c = document.getElementById('toastContainer');
+    if (!c) return;
+    clearTimeout(shortcutHintTimer); clearTimeout(shortcutHintRemoveTimer);
+    if (!shortcutHintEl || !shortcutHintEl.isConnected) {
+        shortcutHintEl = document.createElement('div');
+        shortcutHintEl.className = 'toast';
+        c.appendChild(shortcutHintEl);
+    }
+    shortcutHintEl.classList.remove('toast-exit');
+    shortcutHintEl.textContent = msg;
+    shortcutHintTimer = setTimeout(() => {
+        const el = shortcutHintEl;
+        if (!el) return;
+        el.classList.add('toast-exit');
+        shortcutHintRemoveTimer = setTimeout(() => { el.remove(); if (shortcutHintEl === el) shortcutHintEl = null; }, 300);
+    }, 1200);
 }
 
 // True when keyboard input is going into a place where the person is typing text.
